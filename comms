@@ -1,0 +1,163 @@
+import React, { useState } from "react";
+import { ScriptureResult } from "../types";
+
+export default function ScriptureFinder() {
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<ScriptureResult[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [apiMode, setApiMode] = useState<"proxy" | "direct">("proxy");
+  const [directKey, setDirectKey] = useState("");
+  const [model, setModel] = useState("gpt-4o-mini");
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setResults([]);
+    if (!query.trim()) return setError("Please describe the passage you're looking for.");
+
+    setLoading(true);
+    try {
+      if (apiMode === "proxy") {
+        const resp = await fetch("/api/find-scripture", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query, model }),
+        });
+        if (!resp.ok) throw new Error(`Server error: ${resp.status}`);
+        const data = await resp.json();
+        setResults(data.results || []);
+      } else {
+        if (!directKey) throw new Error("Enter an API key or switch to proxy mode.");
+
+        const payload = {
+          model,
+          input: `You are an assistant that finds Bible passages.\nUser request: "${query}"\n\nTask: Return a JSON array named "results" where each item has: {book, chapter_start, verse_start, chapter_end (optional), verse_end (optional), reference (string e.g. "John 3:16"), excerpt (1-3 sentences), confidence (0-1) }. If you are not sure exactly which verses match, provide best-effort guesses and set confidence lower. Output ONLY valid JSON.`,
+          max_output_tokens: 800,
+        };
+
+        const resp = await fetch("https://api.openai.com/v1/responses", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${directKey}`,
+          },
+          body: JSON.stringify(payload),
+        });
+        if (!resp.ok) {
+          const txt = await resp.text();
+          throw new Error(`OpenAI error ${resp.status}: ${txt}`);
+        }
+        const json = await resp.json();
+
+        let text = "";
+        if (json.output_text) text = json.output_text;
+        else if (json.output && Array.isArray(json.output)) {
+          for (const out of json.output) {
+            if (out.type === "message") {
+              for (const c of out.content || []) {
+                if (c.type === "output_text" && c.text) text += c.text;
+                else if (typeof c === "string") text += c;
+              }
+            } else if (out.type === "output_text" && out.text) text += out.text;
+          }
+        }
+
+        let parsed: { results?: ScriptureResult[] } | ScriptureResult[] | null = null;
+        try {
+          const jsonMatch = text.match(/```(?:json)?\n([\s\S]*?)\n```/i);
+          const candidate = jsonMatch ? jsonMatch[1].trim() : text.trim();
+          parsed = JSON.parse(candidate);
+        } catch (err) {
+          try {
+            const braceMatch = text.match(/({[\s\S]*})/);
+            parsed = braceMatch ? JSON.parse(braceMatch[1]) : null;
+          } catch (err2) {
+            parsed = null;
+          }
+        }
+
+        if (parsed && Array.isArray(parsed)) setResults(parsed as ScriptureResult[]);
+        else if (parsed && typeof parsed === "object" && parsed.results) setResults(parsed.results);
+        else throw new Error("Could not parse JSON results from model response. See console for raw output.");
+      }
+    } catch (err) {
+      console.error(err);
+      setError(typeof err === "object" && err !== null && "message" in err ? String((err as { message?: string }).message) : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 flex items-start justify-center p-6">
+      <div className="w-full max-w-3xl bg-white rounded-2xl shadow p-6">
+        <h1 className="text-2xl font-semibold mb-2">Bible Scripture Finder</h1>
+        <p className="text-sm text-gray-600 mb-4">Describe what happens in a passage and the app will try to find matching scriptures.</p>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <textarea
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="e.g. 'A man heals a blind beggar by spitting on his eyes' or 'the prodigal son returns home'"
+            className="w-full p-3 border rounded-lg h-28"
+          />
+
+          <div className="flex gap-3 items-center">
+            <label className="text-sm">Connection:</label>
+            <label className="inline-flex items-center gap-2">
+              <input type="radio" checked={apiMode === "proxy"} onChange={() => setApiMode("proxy")} />
+              <span className="text-sm">Proxy (recommended)</span>
+            </label>
+            <label className="inline-flex items-center gap-2">
+              <input type="radio" checked={apiMode === "direct"} onChange={() => setApiMode("direct")} />
+              <span className="text-sm">Direct (unsafe)</span>
+            </label>
+          </div>
+
+          {apiMode === "direct" && (
+            <div className="space-y-2">
+              <input
+                value={directKey}
+                onChange={(e) => setDirectKey(e.target.value)}
+                placeholder="Paste OpenAI API key (sk-...)"
+                className="w-full p-2 border rounded"
+                type="password"
+              />
+              <p className="text-xs text-red-600">Warning: calling OpenAI directly from the browser exposes your key to users and logs. Use only for quick testing.</p>
+            </div>
+          )}
+
+          <div className="flex gap-2 items-center">
+            <label className="text-sm">Model:</label>
+            <select value={model} onChange={(e) => setModel(e.target.value)} className="p-2 border rounded">
+              <option value="gpt-4o-mini">gpt-4o-mini</option>
+              <option value="gpt-4o">gpt-4o</option>
+              <option value="gpt-4o-mini-instruct">gpt-4o-mini-instruct</option>
+            </select>
+            <button disabled={loading} type="submit" className="ml-auto px-4 py-2 rounded bg-indigo-600 text-white">
+              {loading ? "Searching..." : "Find Scripture"}
+            </button>
+          </div>
+        </form>
+
+        <div className="mt-6">
+          {error && <div className="text-red-600 mb-3">Error: {error}</div>}
+
+          {results.length === 0 && !loading && <div className="text-sm text-gray-500">No results yet.</div>}
+
+          {results.map((r, i) => (
+            <div key={i} className="p-3 border rounded mb-3">
+              <div className="flex items-baseline justify-between">
+                <div className="text-sm font-medium">{r.reference || `${r.book} ${r.chapter_start}:${r.verse_start}${r.verse_end ? `-${r.verse_end}` : ""}`}</div>
+                <div className="text-xs text-gray-500">Confidence: {typeof r.confidence === 'number' ? r.confidence.toFixed(2) : r.confidence}</div>
+              </div>
+              <div className="text-sm text-gray-700 mt-2">{r.excerpt}</div>
+              {r.location && <div className="text-xs text-gray-400 mt-2">Location: {r.location}</div>}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
