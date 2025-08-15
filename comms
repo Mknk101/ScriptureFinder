@@ -161,3 +161,53 @@ export default function ScriptureFinder() {
     </div>
   );
 }
+
+/*
+-------------------------
+Minimal Node/Express proxy example (save as server.js)
+-------------------------
+
+// npm install express openai dotenv
+
+-------------------------
+Next.js API route example (pages/api/find-scripture.js)
+-------------------------
+
+// npm install openai
+
+import OpenAI from 'openai';
+
+const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+
+export default async function handler(req, res) {
+  if (req.method !== 'POST') return res.status(405).end();
+  const { query, model = 'gpt-4o-mini' } = req.body;
+  if (!query) return res.status(400).json({ error: 'Missing query' });
+
+  const prompt = `You are a scripture finder.\nUser: "${query}"\nTask: Return valid JSON only with a top-level object { "results": [ ... ] }. Each result must contain: book, chapter_start, verse_start, chapter_end (optional), verse_end (optional), reference, excerpt (1-3 sentences), confidence (0.0-1.0). Make best-effort guesses.`;
+
+  try {
+    const response = await client.responses.create({ model, input: prompt, max_output_tokens: 800 });
+    let text = response.output_text || '';
+    if (!text && Array.isArray(response.output)) {
+      for (const out of response.output) {
+        if (out.type === 'message') {
+          for (const c of out.content || []) {
+            if (c.type === 'output_text' && c.text) text += c.text;
+          }
+        } else if (out.type === 'output_text' && out.text) text += out.text;
+      }
+    }
+
+    // parse JSON as above
+    const jsonMatch = text.match(/```(?:json)?\n([\s\S]*?)\n```/i);
+    const candidate = jsonMatch ? jsonMatch[1].trim() : text.trim();
+    const parsed = JSON.parse(candidate);
+    return res.json(parsed);
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: err.message });
+  }
+}
+
+-------------------------

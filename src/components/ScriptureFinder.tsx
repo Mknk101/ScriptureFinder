@@ -69,7 +69,7 @@ export default function ScriptureFinder() {
     try {
       if (apiMode === "proxy") {
         // Recommended: call your server-side proxy which holds the API key.
-        const resp: Response = await fetch("/api/find-scripture", {
+        const resp: Response = await fetch("http://localhost:5000/api/find-scripture", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ query, model }),
@@ -166,18 +166,6 @@ export default function ScriptureFinder() {
 "            className="w-full p-3 border rounded-lg h-28"
           />
 
-          <div className="flex gap-3 items-center">
-            <label className="text-sm">Connection:</label>
-            <label className="inline-flex items-center gap-2">
-              <input type="radio" checked={apiMode === "proxy"} onChange={() => setApiMode("proxy")} />
-              <span className="text-sm">Proxy (recommended)</span>
-            </label>
-            <label className="inline-flex items-center gap-2">
-              <input type="radio" checked={apiMode === "direct"} onChange={() => setApiMode("direct")} />
-              <span className="text-sm">Direct (unsafe)</span>
-            </label>
-          </div>
-
           {apiMode === "direct" && (
             <div className="space-y-2">
               <input
@@ -221,117 +209,6 @@ export default function ScriptureFinder() {
 }
 
 /*
--------------------------
-Minimal Node/Express proxy example (save as server.js)
--------------------------
-
-// npm install express openai dotenv
-
-require('dotenv').config();
-const express = require('express');
-const bodyParser = require('body-parser');
-const OpenAI = require('openai');
-
-const app = express();
-app.use(bodyParser.json());
-
-const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-
-app.post('/api/find-scripture', async (req, res) => {
-  try {
-    const { query, model = 'gpt-4o-mini' } = req.body;
-    if (!query) return res.status(400).json({ error: 'Missing query' });
-
-    // Strong instruction to the model to return JSON only
-    const prompt = `You are a scripture finder.\nUser: "${query}"\nTask: Return valid JSON only with a top-level object { "results": [ ... ] }. Each result must contain: book, chapter_start, verse_start, chapter_end (optional), verse_end (optional), reference, excerpt (1-3 sentences), confidence (0.0-1.0). Make best-effort guesses.`;
-
-    const response = await client.responses.create({
-      model,
-      input: prompt,
-      max_output_tokens: 800,
-    });
-
-    // Pull text from response
-    let text = response.output_text || '';
-    if (!text && Array.isArray(response.output)) {
-      for (const out of response.output) {
-        if (out.type === 'message') {
-          for (const c of out.content || []) {
-            if (c.type === 'output_text' && c.text) text += c.text;
-          }
-        } else if (out.type === 'output_text' && out.text) text += out.text;
-      }
-    }
-
-    // Try to parse JSON
-    let parsed = null;
-    try {
-      const jsonMatch = text.match(/```(?:json)?\n([\s\S]*?)\n```/i);
-      const candidate = jsonMatch ? jsonMatch[1].trim() : text.trim();
-      parsed = JSON.parse(candidate);
-    } catch (e) {
-      // fallback
-      try {
-        const braceMatch = text.match(/({[\s\S]*})/);
-        parsed = braceMatch ? JSON.parse(braceMatch[1]) : null;
-      } catch (e2) {
-        parsed = null;
-      }
-    }
-
-    if (!parsed) return res.status(500).json({ error: 'Failed to parse model response', raw: text });
-    return res.json(parsed);
-  } catch (err) {
-    console.error(err);
-    return res.status(500).json({ error: err.message });
-  }
-});
-
-const port = process.env.PORT || 3000;
-app.listen(port, () => console.log(`Server listening on ${port}`));
-
--------------------------
-Next.js API route example (pages/api/find-scripture.js)
--------------------------
-
-// npm install openai
-
-import OpenAI from 'openai';
-
-const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-
-export default async function handler(req, res) {
-  if (req.method !== 'POST') return res.status(405).end();
-  const { query, model = 'gpt-4o-mini' } = req.body;
-  if (!query) return res.status(400).json({ error: 'Missing query' });
-
-  const prompt = `You are a scripture finder.\nUser: "${query}"\nTask: Return valid JSON only with a top-level object { "results": [ ... ] }. Each result must contain: book, chapter_start, verse_start, chapter_end (optional), verse_end (optional), reference, excerpt (1-3 sentences), confidence (0.0-1.0). Make best-effort guesses.`;
-
-  try {
-    const response = await client.responses.create({ model, input: prompt, max_output_tokens: 800 });
-    let text = response.output_text || '';
-    if (!text && Array.isArray(response.output)) {
-      for (const out of response.output) {
-        if (out.type === 'message') {
-          for (const c of out.content || []) {
-            if (c.type === 'output_text' && c.text) text += c.text;
-          }
-        } else if (out.type === 'output_text' && out.text) text += out.text;
-      }
-    }
-
-    // parse JSON as above
-    const jsonMatch = text.match(/```(?:json)?\n([\s\S]*?)\n```/i);
-    const candidate = jsonMatch ? jsonMatch[1].trim() : text.trim();
-    const parsed = JSON.parse(candidate);
-    return res.json(parsed);
-  } catch (err) {
-    console.error(err);
-    return res.status(500).json({ error: err.message });
-  }
-}
-
--------------------------
 
 Notes & tips:
 - Testing: start with simple queries like "Who forgives sins and heals the paralytic lowered through the roof?" and adjust model instructions if responses aren't structured.
